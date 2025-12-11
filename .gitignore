@@ -104,3 +104,9 @@ o-que-aprender.md
 data_lake/
 *.db
 *.sqlite3
+
+# Google Cloud Credentials (SECURITY RISK IF COMMITTED)
+*.json
+service-account.json
+gcp-key.json
+credentials.json

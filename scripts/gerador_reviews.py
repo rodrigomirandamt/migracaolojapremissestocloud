@@ -9,7 +9,9 @@ from psycopg2.extras import RealDictCursor
 from langchain_openai import ChatOpenAI
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
+from langchain_core.runnables import RunnablePassthrough
 from dotenv import load_dotenv
+from tqdm import tqdm
 
 # Carrega variáveis de ambiente
 load_dotenv('.env')             # Carrega .env (API Keys, etc)
@@ -213,14 +215,13 @@ def main():
 
         print(f"Encontrados {len(pending_items)} itens para avaliar.")
         
-        # Prepara os inputs para o batch
+        # Prepara os inputs para o batch em um único objeto
         batch_inputs = []
-        items_metadata = [] # Para guardar os dados originais e metadados gerados (rating, style)
-        
         for item in pending_items:
             rating, sentiment, style = generate_review_params()
             sentiment_desc = 'Muito Satisfeito' if rating >=4 else 'Neutro/Regular' if rating == 3 else 'Insatisfeito/Irritado'
             
+            # Combina dados do prompt e metadados em um único dicionário
             input_data = {
                 "first_name": item['first_name'],
                 "city": item['city'],
@@ -228,69 +229,73 @@ def main():
                 "category": item['category'],
                 "rating": rating,
                 "sentiment_desc": sentiment_desc,
-                "style": style
-            }
-            
-            batch_inputs.append(input_data)
-            
-            # Guardamos os metadados para usar depois de gerar o texto
-            items_metadata.append({
+                "style": style,
+                # Metadados que serão passados através da chain
                 "original_item": item,
-                "rating": rating,
                 "sentiment": sentiment,
-                "style": style
-            })
-            
+            }
+            batch_inputs.append(input_data)
             print(f" -> Preparando batch para: {item['product_name']} (Cliente: {item['first_name']})")
 
-        # Executa em paralelo usando Runnable.batch
+        # Executa em paralelo usando Runnable.batch_as_completed
         print(f"\n🚀 Enviando batch de {len(batch_inputs)} requisições para OpenAI...")
         start_time = time.time()
         
-        chain = get_review_chain()
-        # O batch executa as invocações em paralelo (usando ThreadPoolExecutor por baixo dos panos na configuração padrão)
-        batch_outputs = chain.batch(batch_inputs)
+        review_chain = get_review_chain()
         
+        # A chain principal passa os dados originais e adiciona o 'review_text'
+        main_chain = RunnablePassthrough.assign(
+            review_text=review_chain
+        )
+        
+        # Processa os resultados em tempo real com uma barra de progresso
+        with tqdm(total=len(batch_inputs), desc="Gerando reviews") as pbar:
+            for result in main_chain.batch_as_completed(batch_inputs, config={"max_concurrency": 100}):
+                item = result['original_item']
+                review_text = result.get('review_text', '').strip()
+
+                if review_text:
+                    print(f"\n📝 Review Gerado para: {item['product_name']}")
+                    print(f"   Rating: {result['rating']}⭐ | Estilo: {result['style']}")
+                    print(f"   💬 \"{review_text}\"")
+
+                    # Monta objeto do Review
+                    review_event = {
+                        "event_type": "review_created",
+                        "event_timestamp": datetime.datetime.now().isoformat(),
+                        "order_id": item['order_id'],
+                        "product_id": item['product_id'],
+                        "customer_id": None, 
+                        "rating": result['rating'],
+                        "comment": review_text,
+                        "sentiment_label": result['sentiment'],
+                        "ai_style": result['style']
+                    }
+
+                    # Salvar em JSON (NDJSON)
+                    output_file = f'{REVIEWS_OUTPUT_DIR}/reviews.json'
+                    with open(output_file, 'a', encoding='utf-8') as f:
+                        f.write(json.dumps(review_event) + "\n")
+                    
+                    print(f"   ✅ Salvo em JSON: {output_file}")
+                    
+                    # Salva ID no controle local para não repetir
+                    save_processed_id(item['order_id'], item['product_id'])
+                else:
+                    pbar.set_description(f"Review vazio para {item['product_name']}, pulando...")
+
+                pbar.update(1)
+
         end_time = time.time()
         print(f"✅ Batch concluído em {end_time - start_time:.2f} segundos.")
 
-        # Processa e salva os resultados
-        for i, review_text in enumerate(batch_outputs):
-            meta = items_metadata[i]
-            item = meta['original_item']
-            
-            print(f"\n📝 Review Gerado para: {item['product_name']}")
-            print(f"   Rating: {meta['rating']}⭐ | Estilo: {meta['style']}")
-            print(f"   💬 \"{review_text}\"")
-            
-            if review_text:
-                # Monta objeto do Review
-                review_event = {
-                    "event_type": "review_created",
-                    "event_timestamp": datetime.datetime.now().isoformat(),
-                    "order_id": item['order_id'],
-                    "product_id": item['product_id'],
-                    "customer_id": None, 
-                    "rating": meta['rating'],
-                    "comment": review_text,
-                    "sentiment_label": meta['sentiment'],
-                    "ai_style": meta['style']
-                }
-
-                # Salvar em JSON (NDJSON)
-                output_file = f'{REVIEWS_OUTPUT_DIR}/reviews.json'
-                with open(output_file, 'a', encoding='utf-8') as f:
-                    f.write(json.dumps(review_event) + "\n")
-                
-                print(f"   ✅ Salvo em JSON: {output_file}")
-                
-                # Salva ID no controle local para não repetir
-                save_processed_id(item['order_id'], item['product_id'])
-
     except Exception as e:
+        import traceback
         print(f"Erro fatal: {e}")
+        traceback.print_exc()
     finally:
-        conn.close()
+        if conn:
+            conn.close()
 
 if __name__ == "__main__":
     main()

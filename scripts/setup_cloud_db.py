@@ -84,6 +84,33 @@ def setup_cloud_database():
             print(f"      ❌ Falha ao carregar {table}: {e}")
             conn.rollback()
 
+    # 3. Resetar Sequências (CRITICAL: Sincroniza SERIAL após COPY com IDs)
+    print("3. Sincronizando sequências SERIAL...")
+    try:
+        # Lista de tabelas que usam SERIAL e foram populadas com IDs do CSV
+        sequences_to_fix = [
+            ('customers', 'customers_customer_id_seq', 'customer_id'),
+            ('products', 'products_product_id_seq', 'product_id'),
+            ('inventory', 'inventory_inventory_id_seq', 'inventory_id')
+        ]
+        
+        for table, sequence, id_column in sequences_to_fix:
+            # Busca o maior ID atual na tabela
+            cursor.execute(f"SELECT MAX({id_column}) FROM {table}")
+            max_id = cursor.fetchone()[0]
+            
+            if max_id:
+                # Atualiza a sequência para o próximo valor disponível
+                cursor.execute(f"SELECT setval('{sequence}', {max_id})")
+                print(f"   ✅ Sequência {sequence} ajustada para começar em {max_id + 1}")
+            else:
+                print(f"   ⚠️  Tabela {table} está vazia, sequência não ajustada.")
+        
+        conn.commit()
+    except Exception as e:
+        print(f"   ❌ Erro ao resetar sequências: {e}")
+        conn.rollback()
+
     conn.close()
     print("--- 🚀 Loja Pronta no Cloud! ---")
 

@@ -6,6 +6,7 @@ import time
 import os
 import sys
 import threading
+import csv
 from collections import defaultdict
 from decimal import Decimal # <<< 1. IMPORTAR DECIMAL
 
@@ -35,10 +36,10 @@ PUBSUB_TOPIC = os.getenv("PUBSUB_TOPIC")
 BUCKET_NAME = os.getenv("BUCKET_NAME")
 
 # Configs do Simulador
-MAX_THREADS = 5
-SESSION_DURATION = 15
-DELAY_MIN = 0.5
-DELAY_MAX = 2.0
+MAX_THREADS = 50       # Aumentado de 5 para 50 para compensar latência de rede
+SESSION_DURATION = 60  # Sessões mais longas
+DELAY_MIN = 0.02       # 50ms (Bot rápido)
+DELAY_MAX = 0.1        # 200ms
 
 # --- INICIALIZAÇÃO DOS CLIENTES GLOBAIS ---
 # Pool de Conexões para o PostgreSQL (thread-safe)
@@ -59,19 +60,34 @@ topic_path = publisher.topic_path(PROJECT_ID, PUBSUB_TOPIC)
 # ==========================================
 # UTILITÁRIOS DE DADOS (Identity Provider)
 # ==========================================
-FNAMES = ["Miguel", "Arthur", "Gael", "Théo", "Heitor", "Ravi", "Davi", "Bernardo", "Noah", "Gabriel", "Helena", "Alice", "Laura", "Maria", "Sophia", "Manuela", "Maitê", "Liz", "Cecília", "Isabella"]
-LNAMES = ["Silva", "Santos", "Oliveira", "Souza", "Rodrigues", "Ferreira", "Alves", "Pereira", "Lima", "Gomes", "Costa", "Ribeiro", "Martins"]
-DOMAINS = ["gmail.com", "outlook.com", "uol.com.br", "yahoo.com"]
-LOCATIONS = {
-    "SP": ["São Paulo", "Campinas", "Santos"],
-    "RJ": ["Rio de Janeiro", "Niterói"],
-    "MG": ["Belo Horizonte", "Uberlândia"],
-    "RS": ["Porto Alegre", "Caxias do Sul"],
-    "PR": ["Curitiba", "Londrina"],
-    "BA": ["Salvador"],
-    "PE": ["Recife"],
-    "DF": ["Brasília"]
-}
+EXISTING_CUSTOMERS = [] # Lista de IDs de customers.csv
+POPULATION_DATA = []    # Lista de dicts de population.csv
+
+def load_data_seeds():
+    """Carrega dados estáticos para memória"""
+    global EXISTING_CUSTOMERS, POPULATION_DATA
+    
+    print("⏳ Carregando seeds...")
+    
+    # 1. Carregar Clientes Existentes (Base Histórica)
+    try:
+        with open('data_seeds/customers.csv', 'r', encoding='utf-8') as f:
+            reader = csv.DictReader(f)
+            # Armazena apenas IDs para economizar memória, já que o login só precisa do ID
+            # Mas para simular 'login' talvez precisemos do email, mas o ID basta para o backend processar o pedido
+            EXISTING_CUSTOMERS = [int(row['customer_id']) for row in reader]
+        print(f"   ✅ {len(EXISTING_CUSTOMERS)} clientes existentes carregados.")
+    except Exception as e:
+        print(f"   ⚠️ Erro ao carregar customers.csv: {e}")
+
+    # 2. Carregar População (Novos Clientes Potenciais)
+    try:
+        with open('data_seeds/population.csv', 'r', encoding='utf-8') as f:
+            reader = csv.DictReader(f)
+            POPULATION_DATA = list(reader)
+        print(f"   ✅ {len(POPULATION_DATA)} pessoas na população carregadas.")
+    except Exception as e:
+        print(f"   ⚠️ Erro ao carregar population.csv: {e}")
 
 SEARCH_TERMS = ["camiseta", "calça jeans", "vestido festa", "promoção", "verão", "lançamento", "tenis", "bolsa", "casaco", "oferta"]
 
@@ -106,9 +122,38 @@ class LojaBackend:
                 ))
                 new_id = cur.fetchone()[0]
                 conn.commit()
+                print(f"✅ Cliente {customer_data['email']} cadastrado com ID {new_id}")
                 return new_id
-        except psycopg2.errors.UniqueViolation:
+        except psycopg2.errors.UniqueViolation as e:
             conn.rollback()
+            # Captura detalhes do erro para debug
+            error_detail = str(e).lower()
+            print(f"🔍 UniqueViolation detalhado: {e}")
+            
+            # Fallback: Se já existe (UniqueViolation), recupera o ID do cliente existente.
+            # Pode ser violação de email OU cpf (ambos são UNIQUE).
+            try:
+                with conn.cursor() as cur:
+                    # Tenta buscar por email primeiro (ignora case e espaços)
+                    cur.execute("SELECT customer_id, email, cpf FROM customers WHERE LOWER(TRIM(email)) = LOWER(TRIM(%s))", (customer_data['email'],))
+                    row = cur.fetchone()
+                    if row:
+                        print(f"🔄 Email {customer_data['email']} já existe (ID {row[0]}). Usando esse cliente.")
+                        return row[0]
+                    
+                    # Se não achou por email, tenta por CPF (remove formatação)
+                    cpf_clean = customer_data['cpf'].replace('.', '').replace('-', '')
+                    cur.execute("SELECT customer_id, email, cpf FROM customers WHERE REPLACE(REPLACE(cpf, '.', ''), '-', '') = %s", (cpf_clean,))
+                    row = cur.fetchone()
+                    if row:
+                        print(f"🔄 CPF {customer_data['cpf']} já existe no banco como {row[2]} (ID {row[0]}). Usando esse cliente.")
+                        return row[0]
+                    
+                    # Se não achou nem por email nem por CPF, algo estranho aconteceu
+                    print(f"⚠️ UniqueViolation mas não encontramos {customer_data['email']} nem {customer_data['cpf']}.")
+                    return None
+            except Exception as e2:
+                print(f"❌ Erro ao recuperar cliente existente: {e2}")
             return None
         except Exception as e:
             conn.rollback()
@@ -185,7 +230,8 @@ class LojaBackend:
         """Simula o processamento do pagamento (Gateway)"""
         try:
             with conn.cursor() as cur:
-                time.sleep(random.uniform(0.1, 0.5))
+                # time.sleep removido ou reduzido drasticamente para performance
+                # time.sleep(random.uniform(0.01, 0.05)) 
                 payment_success = random.random() < 0.9
                 
                 if payment_success:
@@ -244,19 +290,29 @@ class UserSession(threading.Thread):
             print(f"❌ Erro ao publicar no Pub/Sub: {e}")
 
     def generate_fake_user_data(self):
-        fname = random.choice(FNAMES)
-        lname = random.choice(LNAMES)
-        state = random.choice(list(LOCATIONS.keys()))
-        city = random.choice(LOCATIONS[state])
+        """
+        Gera dados de cliente novo usando a base de população (population.csv)
+        se disponível. Se não, retorna None para evitar dados sujos.
+        """
+        if not POPULATION_DATA:
+             print("❌ ERRO: population.csv vazio ou não carregado. Impossível gerar novos clientes.")
+             return None
+
+        person = random.choice(POPULATION_DATA)
+        # population.csv: name,email,phone,cpf,city,state
+        full_name = person['name'].split(' ')
+        first_name = full_name[0].capitalize()
+        last_name = " ".join(full_name[1:]).title() if len(full_name) > 1 else "Silva"
+        
         return {
-            "first_name": fname,
-            "last_name": lname,
-            "email": f"{fname.lower()}.{lname.lower()}.{random.randint(1000,9999)}@{random.choice(DOMAINS)}",
-            "cpf": f"{random.randint(100,999)}.{random.randint(100,999)}.{random.randint(100,999)}-{random.randint(10,99)}",
-            "phone": "11999999999",
-            "ip_address": "127.0.0.1",
-            "city": city,
-            "state": state
+            "first_name": first_name,
+            "last_name": last_name,
+            "email": person['email'],
+            "cpf": person['cpf'],
+            "phone": person['phone'],
+            "ip_address": f"{random.randint(1,255)}.{random.randint(0,255)}.{random.randint(0,255)}.{random.randint(0,255)}",
+            "city": person['city'],
+            "state": person['state']
         }
 
     def run(self):
@@ -345,20 +401,39 @@ class UserSession(threading.Thread):
                     self.track("begin_checkout", {"items_count": len(self.cart)})
                     
                     if not self.user_id:
-                        if random.random() < 0.7:
-                             with self.conn.cursor(cursor_factory=psycopg2.extras.DictCursor) as cur:
-                                cur.execute("SELECT * FROM customers ORDER BY RANDOM() LIMIT 1")
-                                user = cur.fetchone()
-                                if user:
-                                    self.user_id = user['customer_id']
-                                    self.track("login", {"method": "email"})
+                        # Lógica 50/50 estrita: Base Histórica vs População
+                        # Garante a proporção independentemente do tamanho das listas
+                        
+                        has_existing = len(EXISTING_CUSTOMERS) > 0
+                        has_population = len(POPULATION_DATA) > 0
+                        
+                        use_existing = False
+                        
+                        if has_existing and has_population:
+                            use_existing = random.random() < 0.5
+                        elif has_existing:
+                            use_existing = True
                         else:
+                            use_existing = False
+
+                        if use_existing:
+                             # Simula Login de cliente existente
+                             self.user_id = random.choice(EXISTING_CUSTOMERS)
+                             self.track("login", {"method": "email", "type": "returning"})
+                             print(f"👤 [T{self.thread_id}] Login: Cliente #{self.user_id} (Recorrente)")
+                        else:
+                            # Simula Cadastro de cliente novo via População
                             new_data = self.generate_fake_user_data()
-                            new_id = self.backend.register_customer(self.conn, new_data)
-                            if new_id:
-                                self.user_id = new_id
-                                self.track("sign_up", {"method": "email"})
-                                print(f"🆕 [T{self.thread_id}] Cadastro: {new_data['first_name']}")
+                            if new_data is None:
+                                print(f"❌ [T{self.thread_id}] Erro: generate_fake_user_data retornou None")
+                            else:
+                                new_id = self.backend.register_customer(self.conn, new_data)
+                                if new_id:
+                                    self.user_id = new_id
+                                    self.track("sign_up", {"method": "email", "type": "new"})
+                                    print(f"🆕 [T{self.thread_id}] Cadastro: {new_data['first_name']} {new_data['last_name']} (Novo - População)")
+                                else:
+                                    print(f"⚠️ [T{self.thread_id}] Falha ao cadastrar {new_data['email']}")
                     
                     if not self.user_id:
                         print(f"⚠️ [T{self.thread_id}] Abandono no Login")
@@ -396,6 +471,7 @@ class UserSession(threading.Thread):
 # ==========================================
 def run_simulation():
     print(f"--- 🚀 Simulador Cloud Conectado ({MAX_THREADS} Threads) ---")
+    load_data_seeds() # Carrega dados para memória
     print(f"Publicando eventos no tópico: {PUBSUB_TOPIC}")
     print(f"Gravando transações no Cloud SQL: {DB_HOST}")
     print("Pressione Ctrl+C para parar.")

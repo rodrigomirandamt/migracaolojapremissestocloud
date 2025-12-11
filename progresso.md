@@ -35,7 +35,21 @@ Criamos um simulador Python avançado que atua como o **Frontend (Google Analyti
     *   Usa a base de clientes de `customers.csv` e gera novos clientes sintéticos, com **cidade/estado** realistas, respeitando unicidade de e-mail/CPF no banco.
 *   **Destaque:** O simulador é "SKU Aware". O cliente navega pelo Modelo (Vitrine) mas compra o SKU específico, mantendo consistência entre clickstream e vendas.
 
-### 3. Arquitetura de Dados (Decisões de Design)
+### 4. Gerador de Reviews com IA Generativa (`gerador_reviews.py`)
+Criamos um pipeline moderno que enriquece os dados transacionais com conteúdo gerado por IA (LLM).
+*   **Pipeline de Geração:**
+    *   Lê pedidos `PAID` do banco de dados (SQLite local ou Cloud SQL).
+    *   Identifica produtos comprados que ainda não têm avaliação.
+    *   Utiliza **LangChain + OpenAI (GPT-4o)** para gerar reviews sintéticos realistas.
+*   **Paralelismo com Runnables:**
+    *   Implementa o padrão `Runnable.batch()` do LangChain para disparar requisições em paralelo, maximizando o throughput sem complexidade de threads manual.
+    *   O LLM recebe personas dinâmicas (Nome, Cidade, Produto) e parâmetros de sentimento/estilo para variar o texto.
+*   **Arquitetura "Lake-First":**
+    *   Não escreve de volta no banco transacional (OLTP) para evitar lock/concorrência.
+    *   Salva os reviews diretamente no Data Lake (`data_lake/raw/reviews/reviews.json`) como NDJSON.
+    *   Mantém controle de estado local (`processed_ids.json`) para evitar processamento duplicado (idempotência).
+
+### 5. Arquitetura de Dados (Decisões de Design)
 *   **Event Sourcing:** O Clickstream não é tabular, é um log de eventos JSON.
 *   **Schema Evolution:** JSON permite campos flexíveis (ex: `price` só existe em eventos de transação).
 *   **Lakehouse:**
@@ -76,6 +90,12 @@ python3 scripts/unified_simulator.py
 **Ver os logs gerados (Clickstream):**
 ```bash
 tail -f data_lake/raw/clickstream/events.json
+```
+
+**Gerar Reviews com IA:**
+```bash
+source .venv/bin/activate
+python3 scripts/gerador_reviews.py
 ```
 
 **Inspecionar pedidos e estoque no SQLite (exemplo):**
