@@ -57,21 +57,82 @@ Criamos um pipeline moderno que enriquece os dados transacionais com conteúdo g
     *   Dados de Eventos -> GCS (Baixo custo, Alta escala).
     *   Integração Futura -> BigLake (Unificar tudo via SQL).
 
+### 6. Infraestrutura Cloud (Google Cloud Platform)
+*   **Cloud SQL (PostgreSQL 17):**
+    *   Instância: `caixa-registradora`
+    *   IP Público: `34.9.183.224`
+    *   Database: `orders_db`
+    *   Conectado ao simulador via `config_cloud.env`
+    *   **Fix Crítico:** Implementado reset de sequências SERIAL após COPY com IDs explícitos (evita `UniqueViolation` no `customer_id`)
+*   **Pub/Sub:**
+    *   Tópico: `orders-events`
+    *   Autenticação via Service Account (`pubsubkey.json`)
+    *   Recebendo eventos de clickstream em tempo real (50 threads simultâneas)
+*   **BigQuery:**
+    *   Dataset: `raw` (camada de dados brutos)
+    *   Tabela: `clickstream` (pronta para receber dados do Pub/Sub via Dataflow)
+    *   Estrutura preparada para Lakehouse multi-fonte
+
+### 7. Gerador de População e Enriquecimento (`generate_population.py`)
+*   **População Sintética (`population.csv`):**
+    *   12.000 pessoas com nome, email, telefone, CPF, cidade e estado
+    *   Nomes realistas (103k+ primeiro nomes, 2k+ sobrenomes)
+    *   20% de duplicatas intencionais (simula clientes recorrentes)
+    *   Diversidade geográfica (8 estados brasileiros)
+*   **Dados de Enriquecimento (`score/credito.csv`):**
+    *   Credit Score por CPF (300-850, padrão FICO/Serasa)
+    *   Idade calculada (18-80 anos)
+    *   Score correlacionado com idade + variância aleatória
+    *   Categorização: Muito Baixo, Baixo, Médio, Bom, Excelente
+    *   **Uso futuro:** Join no Dataflow para análise de risco e segmentação
+
+### 8. Simulador Cloud-Native (`unified_simulator.py` v2.0)
+**Melhorias de Performance e Realismo:**
+*   **Throughput:** 50 threads simultâneas (aumento de 10x)
+*   **Latência:** Delays reduzidos para 20-200ms (simula bots rápidos)
+*   **Lógica de Clientes (50/50):**
+    *   50% logins de clientes históricos (`customers.csv`)
+    *   50% cadastros novos da população (`population.csv`)
+    *   Fallback inteligente: se CPF/email já existe, reutiliza ID (evita abandono)
+*   **Logs Detalhados:**
+    *   `✅ Cliente X cadastrado com ID Y` (novos cadastros)
+    *   `🔄 CPF/Email já existe. Usando ID Z` (reutilização)
+    *   `👤 Login: Cliente #N (Recorrente)` (clientes históricos)
+    *   `🆕 Cadastro: Nome (Novo - População)` (novos da população)
+*   **Volume de Dados:** Gerando centenas de transações/minuto para o Cloud SQL e Pub/Sub
+
 ---
 
 ## 🗺️ Mapa do Futuro (Próximos Passos)
 
-1.  **Ingestão Real no Google Cloud:**
-    *   Subir Cloud SQL e Pub/Sub.
-    *   Apontar o simulador para enviar dados reais para a nuvem.
-2.  **Camada de Armazenamento (BigLake):**
-    *   Criar Bucket GCS.
-    *   Configurar Tabela Externa no BigQuery (BigLake) lendo os JSONs.
-3.  **Processamento (Dataflow):**
-    *   Ler do Pub/Sub -> Gravar no BigQuery (Streaming Insert).
-4.  **Governança (Dataplex):**
-    *   Catalogar os dados.
-    *   Monitorar qualidade (ex: garantir que todo pedido tem um `customer_id` válido).
+### **FASE ATUAL: Versão 1 - Pipeline Streaming Básico**
+1.  ✅ Infraestrutura Cloud configurada (Cloud SQL, Pub/Sub, BigQuery)
+2.  ✅ Dados de enriquecimento gerados (credit score)
+3.  🔄 **EM ANDAMENTO:** Pipeline Dataflow Pub/Sub → BigQuery
+    *   Apache Beam com Python
+    *   Parse JSON → Schema estruturado
+    *   Streaming inserts no BigQuery `raw.clickstream`
+    *   Teste local (DirectRunner) antes do deploy
+
+### **Versão 2 - Transformações Intermediárias**
+4.  **Windowing por Sessão:**
+    *   Agregar eventos por `session_id` (métricas: duração, conversão, abandono)
+5.  **Particionamento Temporal:**
+    *   Particionar `raw.clickstream` por `event_timestamp` (reduz custo de queries)
+6.  **Backup em GCS:**
+    *   Escrita dupla: BigQuery + Cloud Storage (auditoria, reprocessamento)
+
+### **Versão 3 - Enriquecimento Avançado**
+7.  **CDC do Cloud SQL:**
+    *   Replicar `orders`, `customers`, `products` para BigQuery via Datastream ou Dataflow
+8.  **Joins Multi-Fonte:**
+    *   Clickstream + Orders + Credit Score → Tabela enriquecida
+9.  **Agregações em Tempo Real:**
+    *   Métricas de sessão, funil de conversão, análise de risco
+10. **Camada de Transformação (dbt/Dataform):**
+    *   Orquestração de transformações SQL (staging → marts)
+11. **Governança (Dataplex):**
+    *   Catalogação, linhagem de dados, monitoramento de qualidade
 
 ---
 
@@ -82,14 +143,19 @@ Criamos um pipeline moderno que enriquece os dados transacionais com conteúdo g
 python3 scripts/setup_local_db.py
 ```
 
-**Rodar o Simulador Unificado (ACID + Clickstream):**
+**Rodar o Simulador Cloud (50 threads, Cloud SQL + Pub/Sub):**
 ```bash
 python3 scripts/unified_simulator.py
 ```
 
-**Ver os logs gerados (Clickstream):**
+**Gerar População Sintética:**
 ```bash
-tail -f data_lake/raw/clickstream/events.json
+python3 scripts/generate_population/generate_population.py
+```
+
+**Gerar Dados de Credit Score:**
+```bash
+python3 scripts/generate_credit_score.py
 ```
 
 **Gerar Reviews com IA:**
@@ -98,7 +164,18 @@ source .venv/bin/activate
 python3 scripts/gerador_reviews.py
 ```
 
-**Inspecionar pedidos e estoque no SQLite (exemplo):**
+**Configurar Cloud SQL (resetar sequências após seed):**
 ```bash
-sqlite3 database/loja.db "SELECT order_id, status, total_amount FROM orders ORDER BY order_id DESC LIMIT 10;"
+python3 scripts/setup_cloud_db.py
+```
+
+**Inspecionar dados no Cloud SQL (via psql):**
+```bash
+psql -h 34.9.183.224 -U postgres -d orders_db -c "SELECT order_id, status, total_amount FROM orders ORDER BY order_id DESC LIMIT 10;"
+```
+
+**Verificar mensagens no Pub/Sub (via gcloud):**
+```bash
+gcloud pubsub topics publish orders-events --message='{"test": "ping"}'
+gcloud pubsub subscriptions pull orders-events-sub --limit=5
 ```
