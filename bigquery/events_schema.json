@@ -1,0 +1,38 @@
+[
+  {
+    "name": "event_timestamp",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED",
+    "description": "Momento em que o evento foi gerado (UTC)"
+  },
+  {
+    "name": "event_type",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "Tipo do evento (page_view, purchase, add_to_cart, etc.)"
+  },
+  {
+    "name": "session_id",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "ID único da sessão do usuário"
+  },
+  {
+    "name": "user_id",
+    "type": "STRING",
+    "mode": "NULLABLE",
+    "description": "ID do usuário (anonymous se não logado)"
+  },
+  {
+    "name": "thread",
+    "type": "INTEGER",
+    "mode": "NULLABLE",
+    "description": "ID da thread do simulador (metadado técnico)"
+  },
+  {
+    "name": "params",
+    "type": "JSON",
+    "mode": "NULLABLE",
+    "description": "Parâmetros adicionais do evento (estrutura variável)"
+  }
+]

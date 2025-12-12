@@ -1,0 +1,43 @@
+# Ambientes virtuais
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# Dados locais (não precisam ir para o container)
+database/
+data_lake/
+score/
+data_seeds/
+
+# Git e configs
+.git/
+.gitignore
+.cursor/
+.DS_Store
+
+# Notebooks e docs
+*.ipynb
+*.md
+README.md
+progresso.md
+instrucoes.txt
+
+# Keys e secrets (NUNCA copiar!)
+*.json
+pubsubkey.json
+
+# Logs
+*.log
+
+# Cache e temporários
+.pytest_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+

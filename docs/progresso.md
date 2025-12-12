@@ -101,14 +101,63 @@ Criamos um pipeline moderno que enriquece os dados transacionais com conteúdo g
     *   `🆕 Cadastro: Nome (Novo - População)` (novos da população)
 *   **Volume de Dados:** Gerando centenas de transações/minuto para o Cloud SQL e Pub/Sub
 
+### 9. Pipeline Batch: Cloud SQL → BigQuery (`pipelines/batch/`)
+Implementamos o primeiro pipeline de dados completo usando arquitetura serverless.
+*   **Arquitetura em 3 Etapas:**
+    *   **Export:** Cloud SQL → Parquet comprimido (60-75% menor que CSV)
+    *   **Staging:** Upload para Cloud Storage (auditoria + reprocessamento)
+    *   **Load:** BigQuery load job (10-100x mais rápido que inserts manuais)
+*   **Cloud Run (Serverless):**
+    *   Container Docker com Python 3.11
+    *   Escala automático 0→1→0 (paga só quando executa)
+    *   Service Account com IAM roles mínimas (least privilege)
+    *   Variáveis de ambiente para configs (sem hardcode)
+*   **Query Incremental:**
+    *   `WHERE updated_at > checkpoint` (processa só dados novos)
+    *   Índice em `updated_at` para performance
+    *   Evita full table scan que travaria o banco
+*   **Idempotência (Checkpointing):**
+    *   Checkpoint salvo no GCS (`gs://bucket/checkpoints/last_export.txt`)
+    *   Permite reruns sem duplicatas
+    *   Rodar 10x = mesmo resultado de rodar 1x
+*   **Formato Parquet:**
+    *   Columnar storage (BigQuery lê só colunas usadas)
+    *   Compressão Snappy (reduz custos de storage + transfer)
+    *   Schema embutido (evita erros de casting)
+*   **BigQuery Tables:**
+    *   `raw.orders` - Particionado por `order_date` (reduz custo de queries)
+    *   `raw.order_items` - Clustering por `order_id` e `product_id` (joins rápidos)
+*   **Custo Estimado:** $3-6/mês (vs $30+ com VM tradicional)
+
+### 10. Reorganização do Projeto (Estrutura Profissional)
+Refatoramos toda a estrutura de pastas para organização enterprise-grade:
+*   **`pipelines/`** - Todos os pipelines separados por tipo
+    *   `batch/` - Pipeline batch completo (Dockerfile, deploy, docs)
+    *   `streaming/` - (próximo: Dataflow)
+    *   `airflow/` - (futuro: DAGs Composer)
+*   **`setup/`** - Scripts de configuração inicial (setup_*.py, seed_data.py)
+*   **`docs/`** - Documentação centralizada (progresso.md, instrucoes.txt)
+*   **`scripts/`** - Geradores e simuladores (unified_simulator.py, gerador_reviews.py)
+*   **Documentação Completa:**
+    *   `README.md` - Overview geral do projeto
+    *   `PROJECT_STRUCTURE.md` - Guia visual de navegação
+    *   `pipelines/batch/README.md` - Documentação detalhada do pipeline batch
+    *   `.gitignore` - Proteção de secrets e dados sensíveis
+
 ---
 
 ## 🗺️ Mapa do Futuro (Próximos Passos)
 
-### **FASE ATUAL: Versão 1 - Pipeline Streaming Básico**
+### **FASE ATUAL: Versão 1 - Pipeline Batch Completo**
 1.  ✅ Infraestrutura Cloud configurada (Cloud SQL, Pub/Sub, BigQuery)
 2.  ✅ Dados de enriquecimento gerados (credit score)
-3.  🔄 **EM ANDAMENTO:** Pipeline Dataflow Pub/Sub → BigQuery
+3.  ✅ **CONCLUÍDO:** Pipeline Batch Cloud SQL → BigQuery
+    *   Cloud Run serverless (deploy via script)
+    *   Export incremental com checkpointing
+    *   Formato Parquet otimizado
+    *   Tabelas particionadas e clusterizadas
+    *   Documentação completa em `pipelines/batch/README.md`
+4.  🔄 **PRÓXIMO:** Pipeline Dataflow Pub/Sub → BigQuery
     *   Apache Beam com Python
     *   Parse JSON → Schema estruturado
     *   Streaming inserts no BigQuery `raw.clickstream`
