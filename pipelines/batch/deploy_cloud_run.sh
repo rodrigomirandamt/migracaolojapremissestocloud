@@ -57,10 +57,21 @@ echo "🚀 Iniciando deploy no Cloud Run..."
 echo "⏳ Isso pode levar 3-5 minutos..."
 echo ""
 
-cd ../..  # Volta para raiz do projeto (pipelines/batch -> pipelines -> loja)
+# Navegar para raiz do projeto
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR/../.."
+
+echo "📂 Diretório de build: $(pwd)"
+echo "📦 Verificando Dockerfile em pipelines/batch/..."
+
+if [ ! -f "pipelines/batch/Dockerfile" ]; then
+    echo "❌ Erro: Dockerfile não encontrado em pipelines/batch/"
+    exit 1
+fi
 
 gcloud run deploy $SERVICE_NAME \
   --source . \
+  --project=$GCP_PROJECT_ID \
   --region=$GCP_REGION \
   --platform=managed \
   --service-account=$SERVICE_ACCOUNT \
@@ -70,7 +81,8 @@ gcloud run deploy $SERVICE_NAME \
   --cpu=1 \
   --timeout=3600 \
   --max-instances=1 \
-  --min-instances=0
+  --min-instances=0 \
+  --allow-unauthenticated
 
 echo ""
 echo "✅ Deploy concluído!"

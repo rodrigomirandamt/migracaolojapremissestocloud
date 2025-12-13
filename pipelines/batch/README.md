@@ -77,6 +77,15 @@ loja/
 
 ## 🚀 Pré-Requisitos
 
+### 0. Instalar Dependências Locais
+
+**Importante:** Adicione Flask ao `requirements.txt` se ainda não estiver:
+```bash
+# Na raiz do projeto
+echo "Flask==3.1.0" >> requirements.txt
+pip install Flask
+```
+
 ### 1. Criar Tabelas no BigQuery
 
 **Via Console:** https://console.cloud.google.com/bigquery
@@ -143,10 +152,29 @@ created_at      TIMESTAMP   NULLABLE
 
 ## 🔧 Deploy
 
+### Opção 0: Teste Local (Antes do Deploy)
+
+**Testar o pipeline localmente antes de fazer deploy:**
+
+```bash
+cd pipelines/batch/
+./test_local.sh
+```
+
+Isso inicia um servidor Flask local na porta 8080. Em outro terminal, teste:
+
+```bash
+# Healthcheck
+curl http://localhost:8080/health
+
+# Executar pipeline
+curl -X POST http://localhost:8080
+```
+
 ### Opção 1: Script Automatizado (Recomendado)
 
 ```bash
-cd scripts/
+cd pipelines/batch/
 chmod +x deploy_cloud_run.sh
 ./deploy_cloud_run.sh
 ```
@@ -162,7 +190,7 @@ gcloud run deploy etl-batch-orders \
   --platform=managed \
   --service-account=etl-batch-runner@lojaroupas.iam.gserviceaccount.com \
   --set-env-vars="CLOUD_SQL_HOST=34.9.183.224,CLOUD_SQL_DB=orders_db,CLOUD_SQL_USER=postgres,CLOUD_SQL_PASS=minhasenhaforte123,GCS_BUCKET=loja-raw-data,GCP_PROJECT_ID=lojaroupas" \
-  --no-allow-unauthenticated \
+  --allow-unauthenticated \
   --memory=1Gi \
   --timeout=3600 \
   --max-instances=1
@@ -170,24 +198,32 @@ gcloud run deploy etl-batch-orders \
 
 **Tempo estimado:** 3-5 minutos
 
+**⚠️ IMPORTANTE:** O deploy agora usa `--allow-unauthenticated` para facilitar testes. Em produção, remova essa flag e configure autenticação via Cloud Scheduler com OIDC token.
+
 ## 🧪 Testar Manualmente
 
 ### Testar via Console (GUI)
 
 1. Vá para: https://console.cloud.google.com/run
 2. Clique no service `etl-batch-orders`
-3. Aba **TESTING**
-4. Clique **TEST** (simula execução)
+3. Copie a **URL do serviço**
+4. No navegador: `https://seu-service-url.run.app` (healthcheck GET)
 5. Veja logs em tempo real
 
 ### Testar via CLI
 
 ```bash
-# Trigger manual
-gcloud run jobs execute etl-batch-orders --region=us-central1
+# Pegar URL do serviço
+SERVICE_URL=$(gcloud run services describe etl-batch-orders --region=us-central1 --format='value(status.url)')
+
+# Healthcheck (GET)
+curl $SERVICE_URL/health
+
+# Executar pipeline (POST)
+curl -X POST $SERVICE_URL
 
 # Ver logs
-gcloud run services logs read etl-batch-orders --region=us-central1 --limit=100
+gcloud run services logs read etl-batch-orders --region=us-central1 --limit=100 --format=json
 ```
 
 ### Verificar Resultados

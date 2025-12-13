@@ -4,6 +4,60 @@ Histórico de mudanças significativas no projeto.
 
 ---
 
+## [v1.1.1] - 2024-12-12 - Correção do Pipeline Batch
+
+### 🐛 Corrigido
+- **Pipeline batch agora funcional no Cloud Run**
+  - ✅ Adicionado Flask server para HTTP endpoints
+  - ✅ Cloud Run precisa de servidor HTTP (não apenas script que termina)
+  - ✅ Endpoints: `GET /` (healthcheck), `POST /` (trigger pipeline)
+  
+- **Arquitetura limpa e sem duplicação**
+  - ✅ Removido Dockerfile duplicado da raiz
+  - ✅ Removido `scripts/batch_export_to_bq.py` (duplicado)
+  - ✅ Removido `scripts/deploy_cloud_run.sh` (duplicado)
+  - ✅ Removido `scripts/BATCH_PIPELINE_README.md` (duplicado)
+  - ✅ **Versão única em `pipelines/batch/`**
+
+- **Deploy script melhorado**
+  - ✅ Caminhos corrigidos (não mais `cd ../..` confuso)
+  - ✅ Validação de arquivos antes do deploy
+  - ✅ Flag `--allow-unauthenticated` para facilitar testes
+  - ⚠️ Em produção, usar autenticação OIDC via Cloud Scheduler
+
+### ✨ Novo
+- **Script de teste local** (`pipelines/batch/test_local.sh`)
+  - Testa o pipeline localmente antes do deploy
+  - Servidor Flask na porta 8080
+  - Validações de config e credenciais
+  
+- **Arquivo `.gcloudignore`**
+  - Evita upload de arquivos desnecessários (data_seeds, docs, etc)
+  - Reduz tempo de build no Cloud Run
+  
+- **Dependências atualizadas**
+  - Flask==3.1.0 adicionado ao `requirements.txt`
+
+### 📚 Documentação
+- Atualizado `pipelines/batch/README.md`:
+  - Seção de teste local
+  - Comandos curl para testar endpoints
+  - Nota sobre autenticação em produção
+
+### 🎓 Conceitos Aprendidos
+- **Cloud Run é serverless HTTP**, não cron job:
+  - Precisa responder requisições HTTP
+  - GET: healthcheck
+  - POST: trigger do pipeline
+  - Cloud Scheduler faz POST para executar
+
+- **Por que Flask?**
+  - Alternativa 1: Cloud Run Jobs (beta) → mais simples mas limitado
+  - Alternativa 2: Flask server (produção) → mais flexível, permite healthchecks
+  - **Escolha:** Flask (padrão da indústria para ETL serverless)
+
+---
+
 ## [v1.1.0] - 2024-12-12 - Reorganização Profissional
 
 ### ✨ Novo

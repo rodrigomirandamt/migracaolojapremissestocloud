@@ -1,0 +1,53 @@
+# GCloud build ignores
+# Evita enviar arquivos desnecessários no deploy do Cloud Run
+
+.git
+.gitignore
+.gcloudignore
+.dockerignore
+.env
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# Dados locais
+database/loja.db
+data_lake/
+data_seeds/
+score/
+
+# Documentação
+docs/
+README.md
+CHANGELOG.md
+QUICKSTART.md
+PROJECT_STRUCTURE.md
+TREE_STRUCTURE.txt
+
+# Scripts não utilizados no container
+scripts/unified_simulator.py
+scripts/gerador_reviews.py
+scripts/generate_credit_score.py
+scripts/generate_population/
+setup/
+
+# Arquivos de config sensíveis (usar env vars no Cloud Run)
+config_cloud.env
+pubsubkey.json
+
+# Testes e notebooks
+*.ipynb
+tests/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+

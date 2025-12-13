@@ -4,6 +4,7 @@ FROM python:3.11-slim
 # Variáveis de ambiente
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
+ENV PORT=8080
 
 # Diretório de trabalho
 WORKDIR /app
@@ -12,10 +13,12 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copiar código do projeto
-COPY scripts/batch_export_to_bq.py .
-COPY config_cloud.env .
+# Copiar código do pipeline batch
+COPY pipelines/batch/batch_export_to_bq.py .
 
-# Comando padrão ao rodar o container
+# Expor porta do Flask
+EXPOSE 8080
+
+# Comando padrão: rodar Flask server
 CMD ["python", "batch_export_to_bq.py"]
 

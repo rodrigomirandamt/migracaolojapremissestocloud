@@ -1,6 +1,6 @@
 """
 Pipeline Batch: Cloud SQL → GCS → BigQuery
-Executa export incremental diário
+Executa export incremental diário via Cloud Run
 """
 
 import os
@@ -11,6 +11,7 @@ from google.cloud import storage, bigquery
 from datetime import datetime, timedelta
 from pathlib import Path
 import logging
+from flask import Flask, request, jsonify
 
 # Configurar logging
 logging.basicConfig(
@@ -19,6 +20,9 @@ logging.basicConfig(
     handlers=[logging.StreamHandler(sys.stdout)]
 )
 logger = logging.getLogger(__name__)
+
+# Flask app para Cloud Run
+app = Flask(__name__)
 
 # ============================================================================
 # CONFIGURAÇÃO (Variáveis de Ambiente)
@@ -237,7 +241,8 @@ def load_to_bigquery(gcs_uri, table_name):
 # MAIN
 # ============================================================================
 
-def main():
+def run_pipeline():
+    """Executa o pipeline completo"""
     logger.info("\n🚀 PIPELINE BATCH: Cloud SQL → GCS → BigQuery")
     logger.info(f"⏰ Início: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
     
@@ -250,7 +255,7 @@ def main():
         
         if result_orders is None:
             logger.info("\n✅ Nenhum dado novo para processar")
-            return
+            return {"status": "success", "message": "Nenhum dado novo"}
         
         last_updated, orders_uri = result_orders
         
@@ -272,11 +277,49 @@ def main():
         logger.info(f"⏰ Fim: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
         logger.info("="*60)
         
+        return {"status": "success", "checkpoint": new_checkpoint}
+        
     except Exception as e:
         logger.error(f"\n❌ ERRO NO PIPELINE: {e}", exc_info=True)
-        sys.exit(1)
+        return {"status": "error", "message": str(e)}
+
+
+# ============================================================================
+# FLASK ENDPOINTS (Para Cloud Run)
+# ============================================================================
+
+@app.route("/", methods=["GET", "POST"])
+def handle_request():
+    """
+    Endpoint principal do Cloud Run
+    - GET: healthcheck
+    - POST: trigger do pipeline
+    """
+    if request.method == "GET":
+        return jsonify({
+            "status": "healthy",
+            "service": "etl-batch-orders",
+            "timestamp": datetime.now().isoformat()
+        })
+    
+    # POST: executar pipeline
+    logger.info("🔔 Requisição recebida. Iniciando pipeline...")
+    result = run_pipeline()
+    
+    if result["status"] == "success":
+        return jsonify(result), 200
+    else:
+        return jsonify(result), 500
+
+
+@app.route("/health", methods=["GET"])
+def health():
+    """Healthcheck endpoint"""
+    return jsonify({"status": "healthy"}), 200
 
 
 if __name__ == "__main__":
-    main()
+    # Para desenvolvimento local
+    port = int(os.getenv("PORT", 8080))
+    app.run(host="0.0.0.0", port=port)
 

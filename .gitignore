@@ -29,11 +29,18 @@ data_lake/raw/clickstream/*.json
 data_lake/raw/reviews/*.json
 
 # Secrets e configurações sensíveis
+.env
+.env.*
+!.env.example
 config_cloud.env
 pubsubkey.json
 *.pem
 *.key
 *.json.secret
+credentials.json
+service-account*.json
+gcp-credentials*.json
+*-key.json
 
 # Logs
 *.log
