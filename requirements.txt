@@ -110,7 +110,7 @@ matplotlib==3.10.7
 matplotlib-inline==0.1.7
 mistune==3.1.4
 more-itertools==10.8.0
-msgpack==1.1.2
+msgpack==1.2.3
 mypy_extensions==1.1.0
 nbclient==0.10.2
 nbconvert==7.16.6
