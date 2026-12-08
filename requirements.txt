@@ -120,7 +120,7 @@ networkx==3.6
 notebook==7.5.0
 notebook_shim==0.2.4
 numpy==2.3.5
-oauthlib==3.3.1
+oauthlib==4.0.1
 orderly-set==5.5.0
 orjson==3.11.5
 ormsgpack==1.12.0
