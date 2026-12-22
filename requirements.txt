@@ -203,6 +203,6 @@ websocket-client==1.9.0
 websockets==15.0.1
 widgetsnbextension==4.0.15
 xxhash==3.6.0
-yt-dlp==2025.9.26
+yt-dlp==2026.7.4
 zipp==3.23.0
 zstandard==0.25.0
