@@ -150,7 +150,7 @@ pycparser==2.23
 pydantic==2.12.5
 pydantic_core==2.41.5
 pydata-google-auth==1.9.1
-Pygments==2.19.2
+Pygments==2.20.0
 pyparsing==3.2.5
 python-dateutil==2.9.0.post0
 python-dotenv==1.2.1
